@@ -4,7 +4,7 @@ type: web
 port: 8080
 health: /health   # a probe, not a page view: keeps traces and page views honest
 size: small
-expose: {host: deepsight.opscale.ir}   # our own domain (Bring your own domain); HVO keeps deepsight-opscale.nalyx.dev until it checks out
+expose: {host: deepsight.opscale.ir}   # our own domain (Bring your own domain); HVO keeps deepsight.opscale.ir until it checks out
 observe:
   rum: true        # HVO browser telemetry (page timings, errors, and the trace header on the page's own requests)
   sessions: true   # session replay, watched in the HVO portal (inputs masked)
