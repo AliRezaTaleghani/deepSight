@@ -2,7 +2,7 @@
 name: deepsight
 type: web
 port: 8080
-health: /
+health: /health   # a probe, not a page view: keeps traces and page views honest
 size: small
 expose: {}
 observe:

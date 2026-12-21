@@ -55,12 +55,12 @@ func Open(url string) (Store, error) {
 	return valkey{c}, nil
 }
 
-// connSetup marks the commands a new connection sends (HELLO, AUTH, CLIENT
-// SETINFO). They are not app work, and HELLO and AUTH carry the password, so
-// they never become spans.
+// connSetup marks commands that are not app work: what a new connection
+// sends (HELLO, AUTH, CLIENT SETINFO; HELLO and AUTH carry the password) and
+// the health check's PING, which would otherwise start a trace every 30s.
 func connSetup(cmd redis.Cmder) bool {
 	switch strings.ToLower(cmd.Name()) {
-	case "hello", "auth", "client":
+	case "hello", "auth", "client", "ping":
 		return true
 	}
 	return false
