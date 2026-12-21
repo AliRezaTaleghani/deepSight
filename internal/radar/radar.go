@@ -57,10 +57,10 @@ type Project struct {
 // cannot be pointed at arbitrary URLs.
 var Projects = []Project{
 	{ID: "go", Name: "Go", Source: "go.dev"},
-	{ID: "kubernetes", Name: "Kubernetes", Repo: "kubernetes/kubernetes", Source: "github.com"},
+	{ID: "rust", Name: "Rust", Repo: "rust-lang/rust", Source: "github.com"},
 	{ID: "valkey", Name: "Valkey", Repo: "valkey-io/valkey", Source: "github.com"},
 	{ID: "otel-collector", Name: "OpenTelemetry Collector", Repo: "open-telemetry/opentelemetry-collector-releases", Source: "github.com"},
-	{ID: "argo-cd", Name: "Argo CD", Repo: "argoproj/argo-cd", Source: "github.com"},
+	{ID: "typescript", Name: "TypeScript", Repo: "microsoft/TypeScript", Source: "github.com"},
 }
 
 // Release is what the upstream said.

@@ -23,8 +23,10 @@ const (
 
 // Result is one probe outcome.
 type Result struct {
-	Name      string    `json:"name"`
-	URL       string    `json:"url,omitempty"`
+	Name string `json:"name"`
+	// URL stays server-side: the page is public, and a dependency's
+	// address says how the platform is laid out.
+	URL       string    `json:"-"`
 	Up        bool      `json:"up"`
 	Status    int       `json:"status,omitempty"`
 	LatencyMs int64     `json:"latency_ms"`
