@@ -6,8 +6,7 @@ health: /
 size: small
 expose: {}
 observe:
-  rum: true        # HVO browser telemetry (page timings, errors); the page loads {{hvoRUM}}
+  rum: true        # HVO browser telemetry (page timings, errors, and the trace header on the page's own requests)
   sessions: true   # session replay, watched in the HVO portal (inputs masked)
-# needs:
-#   postgres: {}                   # DATABASE_URL
-#   redis: {}                      # REDIS_URL
+needs:
+  redis: {}        # Valkey cache for the release radar and shared page views (REDIS_URL)

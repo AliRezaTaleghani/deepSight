@@ -295,6 +295,26 @@ header {
   opacity: 0.75
 }
 
+.badge-info {
+  color: var(--accent-2);
+  border-color: color-mix(in srgb, var(--accent-2) 45%, transparent)
+}
+
+.badge-bad {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent)
+}
+
+.radar-actions {
+  display: flex;
+  gap: 8px
+}
+
+.trace-id {
+  font-size: 12px;
+  padding: 0
+}
+
 .badge-link:hover {
   text-decoration: none;
   border-color: var(--accent-2)

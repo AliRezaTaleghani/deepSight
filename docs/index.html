@@ -28,6 +28,8 @@
         <li>Smart health probes via <span class="mono">/health</span> and <span class="mono">/ready</span></li>
         <li>Interactive state toggling and version info</li>
         <li>Advanced profiling via pprof endpoints</li>
+        <li>Release radar: latest releases of Go, Kubernetes, Valkey, OpenTelemetry and Argo CD, cached in Valkey</li>
+        <li>End-to-end traces: one click in the browser, the server, the cache and the upstream call in one trace; log lines carry the trace ID</li>
       </ul>
     </section>
 
@@ -56,7 +58,7 @@ PORT=8080 ./deepsight</pre>
         <h3>🐳 Container</h3>
         <p>Pull and run the latest release:</p>
         <pre class="cmd">docker run -p 8080:8080 \
-  ghcr.io/opscalehub/deepsight/workload:latest</pre>
+  ghcr.io/alirezataleghani/deepsight/workload:latest</pre>
       </div>
     </section>
 
@@ -79,6 +81,7 @@ kubectl apply -f install.yaml</pre>
         <li><span class="mono">/ready</span> — Readiness state (configurable)</li>
         <li><span class="mono">/metrics</span> — Prometheus metrics</li>
         <li><span class="mono">/version</span> — Build and runtime info</li>
+        <li><span class="mono">/api/radar</span> — Release radar (cache hit/miss per project, trace ID)</li>
         <li><span class="mono">/toggle-ready</span> — Flip readiness</li>
         <li><span class="mono">/debug/pprof/*</span> — Go profiling</li>
       </div>

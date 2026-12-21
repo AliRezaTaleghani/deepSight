@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
       - name: deepsight
-        image: ghcr.io/opscalehub/deepsight/workload:latest
+        image: ghcr.io/alirezataleghani/deepsight/workload:latest
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
