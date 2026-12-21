@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -41,7 +40,7 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // probePath reports whether a path keeps working while draining.
 func probePath(path string) bool {
 	switch path {
-	case "/health", "/ready", "/metrics", "/metrics-plain":
+	case "/health", "/ready", "/metrics":
 		return true
 	}
 	return false
@@ -77,15 +76,6 @@ func (s *Server) securityHeaders(w http.ResponseWriter) {
 			"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 }
 
-// deprecated keeps a route working but names its successor (RFC 8288).
-func deprecated(successor string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Deprecation", "true")
-		w.Header().Set("Link", fmt.Sprintf("<%s>; rel=\"successor-version\"", successor))
-		next.ServeHTTP(w, r)
-	})
-}
-
 // instrument applies security headers, drain, per-browser chaos, and request
 // accounting: the access log line (with its trace ID), the in-memory window
 // and ring, and Prometheus.
@@ -111,10 +101,7 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 		dur := time.Since(start)
 		ms := dur.Milliseconds()
 		s.reqTotal.Add(1)
-		s.lastReqMs.Store(ms)
 		s.window.Record(ms)
-		telemetry.LegacyRequests.Inc()
-		telemetry.LegacyLastMs.Set(float64(ms))
 		telemetry.HTTPRequests.WithLabelValues(r.Method, route, strconv.Itoa(rec.status)).Inc()
 		telemetry.HTTPDuration.WithLabelValues(r.Method, route).Observe(dur.Seconds())
 

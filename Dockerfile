@@ -38,7 +38,7 @@ EXPOSE 8080
 # Suggested OCI labels so registries (including GHCR) can link the image to the
 # source repository and show metadata in the Packages UI. Update values if needed.
 LABEL org.opencontainers.image.title="deepSight"
-LABEL org.opencontainers.image.description="A tiny uptime & runtime dashboard"
+LABEL org.opencontainers.image.description="What a platform sees, end to end: traffic, latency, releases, dependencies, traces"
 LABEL org.opencontainers.image.url="https://github.com/AliRezaTaleghani/deepSight"
 LABEL org.opencontainers.image.source="https://github.com/AliRezaTaleghani/deepSight"
 LABEL org.opencontainers.image.licenses="MIT"

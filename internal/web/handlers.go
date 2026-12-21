@@ -15,15 +15,11 @@ import (
 	"github.com/alirezataleghani/deepsight/internal/buildinfo"
 	"github.com/alirezataleghani/deepsight/internal/chaos"
 	"github.com/alirezataleghani/deepsight/internal/stats"
-	"github.com/alirezataleghani/deepsight/internal/telemetry"
 )
 
-// Header allow-lists: only these request headers are ever echoed back, never
-// credentials or cookies.
-var (
-	dashboardHeaders = []string{"Host", "User-Agent", "Accept", "Accept-Language", "Referer", "X-Forwarded-For", "X-Real-IP"}
-	whoamiHeaders    = append(append([]string(nil), dashboardHeaders...), "X-Forwarded-Proto")
-)
+// whoamiHeaders is the allow-list /whoami echoes: never credentials or
+// cookies.
+var whoamiHeaders = []string{"Host", "User-Agent", "Accept", "Accept-Language", "Referer", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto"}
 
 const visitsKey = "deepsight:visits"
 
@@ -47,7 +43,6 @@ func (s *Server) buildInfo() buildinfo.Info {
 	b.StartTime = s.Start.Format(time.RFC3339)
 	b.Uptime = s.uptime()
 	b.Store = s.Store.Kind()
-	b.TestEndpoints = s.TestEndpoints
 	b.Chaos = chaos.Enabled()
 	return b
 }
@@ -82,16 +77,10 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"NumGoroutine":   runtime.NumGoroutine(),
 		"MemAllocMB":     float64(m.Alloc) / 1024.0 / 1024.0,
 		"BarHeights":     stats.SparkHeights(s.window.Counts()),
-		"ClientIP":       clientIP(r),
-		"ClientMethod":   r.Method,
-		"ClientPath":     r.URL.Path,
-		"ClientUA":       r.UserAgent(),
-		"ClientHeaders":  pickHeaders(r, dashboardHeaders),
 		"Build":          s.buildInfo(),
 		"SLO":            s.recent.SLO(s.window.PerMinute()),
 		"Recent":         s.recent.Snapshot(20),
 		"Checks":         s.Checks.Snapshot(),
-		"TestEndpoints":  s.TestEndpoints,
 		"ChaosEnabled":   chaos.Enabled(),
 		"ChaosPaused":    s.chaos.Paused(),
 		"RUM":            s.RUM.On(),
@@ -129,80 +118,26 @@ func (s *Server) whoami(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
-	b := s.buildInfo()
-	// The original keys, so existing consumers keep working.
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, map[string]any{
-		"go_version": b.GoVersion, "start_time": b.StartTime, "uptime": b.Uptime, "version": b.Version,
-		"commit": b.Commit, "commit_short": b.CommitShort, "commit_time": b.CommitTime, "dirty": b.Dirty,
-		"environment": b.Environment, "tracing": b.Tracing, "rum": b.RUM, "store": b.Store,
-		"module": b.Module, "module_version": b.ModuleVersion,
-	})
-}
-
 // build serves /api/build and the deprecated /build.
 func (s *Server) build(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, s.buildInfo())
 }
 
-func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
-	if s.TestEndpoints {
-		if ms, err := strconv.Atoi(r.URL.Query().Get("delay")); err == nil && ms > 0 && ms <= 10_000 {
-			time.Sleep(time.Duration(ms) * time.Millisecond)
-		}
-		if code, err := strconv.Atoi(r.URL.Query().Get("status")); err == nil && code >= 400 && code <= 599 {
-			http.Error(w, http.StatusText(code), code)
-			return
-		}
-	}
+// ready is 503 while draining, so the load balancer moves traffic away
+// before the process exits.
+func (s *Server) ready(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	switch {
-	case s.draining.Load():
+	if s.draining.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "draining"})
-	case s.notReady.Load():
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "not ready"})
-	default:
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
-	}
-}
-
-func (s *Server) toggleReady(w http.ResponseWriter, r *http.Request) {
-	if !s.TestEndpoints {
-		http.Error(w, "test endpoints are disabled (set DEEPSIGHT_ALLOW_TEST_ENDPOINTS=1)", http.StatusForbidden)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	switch strings.ToLower(r.URL.Query().Get("set")) {
-	case "true", "1", "on":
-		s.notReady.Store(false)
-	case "false", "0", "off":
-		s.notReady.Store(true)
-	default:
-		s.notReady.Store(!s.notReady.Load())
-	}
-	writeJSON(w, map[string]any{"ready": !s.notReady.Load()})
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ready"})
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok", "uptime": s.uptime()})
-}
-
-// metricsPlain is the legacy text page at the deprecated /metrics-plain.
-func (s *Server) metricsPlain(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	_, _ = fmt.Fprintf(w, "uptime_seconds %d\n", int64(time.Since(s.Start).Seconds()))
-	_, _ = fmt.Fprintf(w, "requests_total %d\n", s.reqTotal.Load())
-	_, _ = fmt.Fprintf(w, "requests_per_min %d\n", s.window.PerMinute())
-	_, _ = fmt.Fprintf(w, "last_request_ms %d\n", s.lastReqMs.Load())
-	_, _ = fmt.Fprintf(w, "goroutines %d\n", runtime.NumGoroutine())
 }
 
 // demo is the only path chaos touches.
@@ -228,27 +163,6 @@ func (s *Server) heatmap(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) checksStatus(w http.ResponseWriter, _ *http.Request) {
 	results := s.Checks.Snapshot()
 	writeJSON(w, map[string]any{"checks": results, "configured": len(results) > 1 || os.Getenv("DEEPSIGHT_CHECKS") != ""})
-}
-
-const vitalsMaxBody = 2048
-
-// vitals receives one beacon per page view: {"metrics":{"LCP":1234,...}}.
-func (s *Server) vitals(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, vitalsMaxBody)
-	var in struct {
-		Metrics map[string]float64 `json:"metrics"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		http.Error(w, "invalid body", http.StatusBadRequest)
-		return
-	}
-	telemetry.RecordVitals(in.Metrics)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // events streams light runtime info once a second (SSE).
@@ -284,11 +198,6 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				"mem_alloc_mb":     float64(m.Alloc) / 1024.0 / 1024.0,
 				"goroutines":       runtime.NumGoroutine(),
 				"uptime":           s.uptime(),
-				"client_ip":        clientIP(r),
-				"client_headers":   pickHeaders(r, dashboardHeaders),
-				"client_method":    r.Method,
-				"client_path":      r.URL.Path,
-				"client_ua":        r.UserAgent(),
 				"slo":              s.recent.SLO(s.window.PerMinute()),
 				"latency_heatmap":  s.window.Heatmap(),
 			})

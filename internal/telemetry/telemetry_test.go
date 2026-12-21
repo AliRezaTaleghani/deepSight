@@ -47,9 +47,3 @@ func TestLogCarriesTraceID(t *testing.T) {
 		t.Fatal("TraceID")
 	}
 }
-
-func TestRecordVitals(t *testing.T) {
-	if n := RecordVitals(map[string]float64{"LCP": 1200, "CLS": 0.05, "INP": -1, "LCP2": 5, "TTFB": 70000}); n != 2 {
-		t.Fatalf("kept %d, want 2", n)
-	}
-}

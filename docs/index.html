@@ -3,99 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>deepSight — Elegant Runtime Dashboard</title>
+  <title>deepSight: what a platform sees, end to end</title>
   <link rel="stylesheet" href="./style.css">
-  <meta name="description" content="A minimal, luxury uptime & runtime dashboard for containers and Kubernetes">
-  <link rel="canonical" href="https://deepsight.opscale.ir/">
+  <meta name="description" content="A small Go web app that shows traffic, latency, releases, dependencies and traces, end to end on HVO.">
 </head>
 <body>
   <main class="wrap">
     <header>
       <h1>deepSight</h1>
-      <p class="tagline">A minimal, luxury uptime & runtime dashboard for containers and Kubernetes</p>
-      <div class="badges">
-        <a href="https://github.com/OpScaleHub/deepSight/releases"><img src="https://img.shields.io/github/v/release/OpScaleHub/deepSight?style=flat-square" alt="Latest Release"></a>
-        <a href="https://github.com/OpScaleHub/deepSight/blob/main/LICENSE"><img src="https://img.shields.io/github/license/OpScaleHub/deepSight?style=flat-square" alt="License"></a>
-      </div>
+      <p class="tagline">A small Go web app that shows what a platform sees: traffic, latency, releases, dependencies and traces.</p>
     </header>
 
     <section class="card overview">
-      <h2>Overview</h2>
-      <p>deepSight is a tiny Go web app that exposes a beautifully designed dashboard and powerful runtime introspection tools. Built for containers and Kubernetes, it provides:</p>
+      <h2>What it shows</h2>
       <ul class="features">
-        <li>Clean, information-dense dashboard at <span class="mono">/</span></li>
-        <li>Prometheus-compatible metrics at <span class="mono">/metrics</span></li>
-        <li>Smart health probes via <span class="mono">/health</span> and <span class="mono">/ready</span></li>
-        <li>Interactive state toggling and version info</li>
-        <li>Advanced profiling via pprof endpoints</li>
-        <li>Release radar: latest releases of Go, Kubernetes, Valkey, OpenTelemetry and Argo CD, cached in Valkey</li>
-        <li>End-to-end traces: one click in the browser, the server, the cache and the upstream call in one trace; log lines carry the trace ID</li>
+        <li>A live dashboard: requests, p50/p95/p99, error rate, a 60-second sparkline and a latency heatmap</li>
+        <li>A release radar for Go, Kubernetes, Valkey, the OpenTelemetry Collector and Argo CD, cached in Valkey, with hit/miss per row</li>
+        <li>One click, one trace: the browser, the server, the cache and the upstream call, with trace IDs on the page and in every log line</li>
+        <li>Chaos and traffic for demos: make <span class="mono">/demo</span> slow or failing for your browser only, then send traffic to it</li>
       </ul>
+      <p><a href="https://deepsight-opscale.nalyx.dev">Open the live demo</a>, running on <a href="https://portal.nalyx.dev">HVO</a>.</p>
     </section>
 
     <section class="hero">
       <figure class="screenshot">
-        <picture>
-          <!-- Responsive sources: replace with smaller files if you add them later -->
-          <source media="(max-width:600px)" srcset="screenshot.png" sizes="(max-width:600px) 100vw">
-          <img src="screenshot.png" alt="deepSight dashboard showing uptime, requests, and system metrics" loading="lazy" width="1200" height="800">
-        </picture>
-        <figcaption class="screenshot-cta">Try it locally — <a href="/">Run the demo</a></figcaption>
+        <img src="screenshot.png" alt="deepSight dashboard: uptime, requests, release, latency, heatmap and release radar" loading="lazy" width="1280" height="1200">
       </figure>
-      <p class="caption">Elegant, focused, and container-ready runtime insights</p>
     </section>
 
     <section class="card two">
       <div>
-        <h3>⚡️ Quick Start</h3>
-        <p>Run locally with Go:</p>
-        <pre class="cmd">go build -o deepsight .
-PORT=8080 ./deepsight</pre>
-        <p>Visit <a href="http://localhost:8080">localhost:8080</a> to see your dashboard</p>
+        <h3>Run it</h3>
+        <pre class="cmd">go run .</pre>
+        <p>With a cache shared by replicas:</p>
+        <pre class="cmd">REDIS_URL=redis://localhost:6379/0 go run .</pre>
       </div>
-
       <div>
-        <h3>🐳 Container</h3>
-        <p>Pull and run the latest release:</p>
-        <pre class="cmd">docker run -p 8080:8080 \
-  ghcr.io/alirezataleghani/deepsight/workload:latest</pre>
+        <h3>Container</h3>
+        <pre class="cmd">docker build -t deepsight .
+docker run --read-only -p 8080:8080 deepsight</pre>
+        <p>Runs as a non-root user and writes nothing to disk.</p>
       </div>
     </section>
 
     <section class="card">
-      <h2>Deploy to Kubernetes (public repo)</h2>
-      <p>If this repository is public, the release workflow will attach a combined install manifest. You can install the latest release directly:</p>
-      <pre class="cmd">kubectl apply -f https://github.com/OpScaleHub/deepSight/releases/latest/download/dist/install.yaml</pre>
-
-      <p>Or, to inspect before applying:</p>
-      <pre class="cmd">curl -L -o install.yaml https://github.com/OpScaleHub/deepSight/releases/latest/download/dist/install.yaml
-kubectl apply -f install.yaml</pre>
-
-      <p>If you prefer a pinned, reproducible install, download the release artifact for the specific tag from the Releases page and apply that file instead.</p>
-    </section>
-
-    <section class="card">
-      <h2>Advanced Features</h2>
-      <div class="features">
-        <li><span class="mono">/health</span> — Liveness probe endpoint</li>
-        <li><span class="mono">/ready</span> — Readiness state (configurable)</li>
-        <li><span class="mono">/metrics</span> — Prometheus metrics</li>
-        <li><span class="mono">/version</span> — Build and runtime info</li>
-        <li><span class="mono">/api/radar</span> — Release radar (cache hit/miss per project, trace ID)</li>
-        <li><span class="mono">/toggle-ready</span> — Flip readiness</li>
-        <li><span class="mono">/debug/pprof/*</span> — Go profiling</li>
-      </div>
-      <p class="muted" style="margin-top:12px">
-        The app respects <span class="mono">X-Forwarded-For</span> and <span class="mono">X-Real-IP</span> headers behind proxies/ingress.
-        All endpoints return appropriate status codes and content types for monitoring integration.
-      </p>
+      <h2>Endpoints</h2>
+      <ul class="features">
+        <li><span class="mono">/health</span>, <span class="mono">/ready</span>: probes (ready is 503 while draining)</li>
+        <li><span class="mono">/metrics</span>: Prometheus</li>
+        <li><span class="mono">/api/radar</span>: release radar; <span class="mono">POST /api/radar/cold</span> clears the cache (once a minute)</li>
+        <li><span class="mono">/api/build</span>, <span class="mono">/api/recent</span>, <span class="mono">/api/heatmap</span>, <span class="mono">/api/checks</span>, <span class="mono">/events</span></li>
+        <li><span class="mono">/whoami</span>: the request as the app sees it, behind proxies too</li>
+        <li><span class="mono">/chaos</span>, <span class="mono">/demo</span>: per-browser faults and their target</li>
+      </ul>
     </section>
 
     <footer>
       <p class="muted">
-        <a href="https://github.com/OpScaleHub/deepSight">GitHub</a>
-        • <a href="https://github.com/OpScaleHub/deepSight/releases">Releases</a>
-        • <a href="https://github.com/OpScaleHub/deepSight/blob/main/LICENSE">License</a>
+        <a href="https://github.com/AliRezaTaleghani/deepSight">GitHub</a>
+        • <a href="https://github.com/AliRezaTaleghani/deepSight/blob/main/LICENSE">License</a>
       </p>
     </footer>
   </main>

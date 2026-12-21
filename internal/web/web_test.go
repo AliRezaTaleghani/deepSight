@@ -162,38 +162,6 @@ func TestSecurityHeadersDrainAndProbes(t *testing.T) {
 	}
 }
 
-func TestTestEndpointGating(t *testing.T) {
-	s, _ := testServer(t)
-	if do(s.Handler(), http.MethodGet, "/toggle-ready", nil).Code != http.StatusForbidden {
-		t.Fatal("toggle must be off by default")
-	}
-	s.TestEndpoints = true
-	h := s.Handler()
-	if do(h, http.MethodGet, "/toggle-ready?set=false", nil).Code != 200 || do(h, http.MethodGet, "/ready", nil).Code != 503 {
-		t.Fatal("toggle off")
-	}
-	if do(h, http.MethodGet, "/toggle-ready?set=true", nil).Code != 200 || do(h, http.MethodGet, "/ready", nil).Code != 200 {
-		t.Fatal("toggle on")
-	}
-}
-
-func TestDeprecatedRoutes(t *testing.T) {
-	s, _ := testServer(t)
-	h := s.Handler()
-	for path, succ := range map[string]string{"/build": "/api/build", "/metrics-plain": "/metrics"} {
-		rr := do(h, http.MethodGet, path, nil)
-		if rr.Code != 200 || rr.Header().Get("Deprecation") != "true" || rr.Header().Get("Link") != "<"+succ+`>; rel="successor-version"` {
-			t.Errorf("%s: %d %v", path, rr.Code, rr.Header())
-		}
-	}
-	for _, p := range []string{"/api/build", "/version", "/api/heatmap", "/api/recent", "/api/checks", "/whoami", "/demo"} {
-		rr := do(h, http.MethodGet, p, nil)
-		if rr.Code != 200 || rr.Header().Get("Deprecation") != "" {
-			t.Errorf("%s: %d", p, rr.Code)
-		}
-	}
-}
-
 func TestChaosNeverBreaksTheDashboard(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.Handler()
@@ -211,12 +179,22 @@ func TestChaosNeverBreaksTheDashboard(t *testing.T) {
 	}
 }
 
-func TestVitals(t *testing.T) {
+func TestRoutes(t *testing.T) {
 	s, _ := testServer(t)
-	req := httptest.NewRequest(http.MethodPost, "/api/vitals", strings.NewReader(`{"metrics":{"LCP":900}}`))
-	rr := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusNoContent || do(s.Handler(), http.MethodGet, "/api/vitals", nil).Code != http.StatusMethodNotAllowed {
-		t.Fatal("vitals")
+	h := s.Handler()
+	for _, p := range []string{"/health", "/ready", "/whoami", "/metrics", "/api/build", "/api/heatmap", "/api/recent", "/api/checks", "/demo", "/chaos", "/rum-config.js"} {
+		if rr := do(h, http.MethodGet, p, nil); rr.Code != 200 {
+			t.Errorf("%s: %d", p, rr.Code)
+		}
+	}
+	// Retired: duplicates of /api/build and /metrics, probe-testing switches,
+	// the profiler, and browser vitals (HVO collects page timings itself).
+	for _, p := range []string{"/version", "/build", "/metrics-plain", "/toggle-ready", "/debug/pprof/", "/api/vitals"} {
+		if rr := do(h, http.MethodGet, p, nil); rr.Code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", p, rr.Code)
+		}
+	}
+	if do(h, http.MethodGet, "/ready?status=503", nil).Code != 200 {
+		t.Error("/ready must ignore test parameters")
 	}
 }
