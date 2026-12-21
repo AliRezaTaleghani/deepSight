@@ -35,7 +35,6 @@ type Info struct {
 	Store         string `json:"store,omitempty"`
 	StartTime     string `json:"start_time,omitempty"`
 	Uptime        string `json:"uptime,omitempty"`
-	TestEndpoints bool   `json:"test_endpoints"`
 	Chaos         bool   `json:"chaos"`
 }
 

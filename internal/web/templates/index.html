@@ -5,12 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>deepSight — Uptime Dashboard</title>
+  <title>deepSight</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/theme.js"></script>
   {{ if .RUM }}<script src="/rum-config.js"></script>
   <script src="{{ .RUMScript }}" defer></script>{{ end }}
-  <script src="/static/vitals.js" defer></script>
 </head>
 
 <body>
@@ -18,7 +17,7 @@
     <header>
       <div class="brand">
         <h1>deepSight</h1>
-        <p class="muted">simple uptime &amp; runtime dashboard</p>
+        <p class="muted">what the platform sees, end to end</p>
       </div>
       <div class="header-actions">
         <span class="pill" id="env-pill">{{ if .Build.Environment }}{{ .Build.Environment }}{{ else if .Build.Tracing }}hvo{{ else }}local{{ end }}</span>
@@ -180,7 +179,7 @@
             <span class="dot"></span>
             <span class="check-name">{{ .Name }}</span>
             <span class="muted small">{{ .LatencyMs }}ms</span>
-            <span class="muted small mono">{{ if .Error }}{{ .Error }}{{ else }}HTTP {{ .Status }}{{ end }}</span>
+            <span class="muted small mono">{{ if .Error }}{{ .Error }}{{ else if .Status }}HTTP {{ .Status }}{{ else }}ok{{ end }}</span>
           </li>
           {{ else }}
           <li class="muted small">no checks yet</li>
@@ -191,7 +190,7 @@
 
       <div class="card">
         <div class="chart-head">
-          <h3>Chaos <span class="muted small">this browser only</span></h3>
+          <h3>Chaos &amp; traffic <span class="muted small">this browser only</span></h3>
           <span class="badge badge-off" id="chaos-badge">off</span>
         </div>
         {{ if .ChaosEnabled }}
@@ -212,6 +211,13 @@
           </div>
         </form>
         <div class="muted small" id="chaos-result">Faults apply only to <code>/demo</code> in this browser; the dashboard, probes and metrics keep working.</div>
+        <div class="traffic">
+          <label>Send <input id="traffic-rps" type="number" min="1" max="50" value="5"> req/s</label>
+          <label>for <input id="traffic-seconds" type="number" min="1" max="300" value="30"> s</label>
+          <button type="button" id="traffic-start">Start</button>
+          <button type="button" class="ghost" id="traffic-stop" disabled>Stop</button>
+        </div>
+        <div class="muted small" id="traffic-status">Traffic goes to <code>/demo?fail=1</code>, so the faults above apply to it.</div>
         <div class="muted small" id="chaos-paused"{{ if not .ChaosPaused }} style="display:none"{{ end }}>Faults are paused while HVO verifies this release; they resume automatically.</div>
         <p class="muted small">Errors need an explicit <code>/demo?fail=1</code> opt-in, so a plain probe or a release check never sees a synthetic 5xx. Faults also stay paused for the first 10 minutes after a release (HVO's verification window) so a demo cannot trigger an auto-rollback.</p>
         {{ else }}
@@ -220,26 +226,13 @@
       </div>
     </section>
 
-    <section class="card client">
-      <h3>Client</h3>
-      <div id="clientInfo" class="muted small">{{ .ClientIP }} • <strong>{{ .ClientMethod }}</strong> {{ .ClientPath }}</div>
-      <div id="clientUA" class="muted small">UA: {{ .ClientUA }}</div>
-
-      <details class="muted headers" style="margin-top:8px">
-        <summary class="muted">Show headers</summary>
-        <ul id="clientHeadersList">
-          {{ range $k, $v := .ClientHeaders }}
-          <li><strong>{{ $k }}:</strong> {{ $v }}</li>
-          {{ end }}
-        </ul>
-      </details>
-    </section>
-
     <footer class="muted">
       <span class="footer-links">
         <button class="linkbtn mono" type="button" data-copy="/health">/health</button>
         <button class="linkbtn mono" type="button" data-copy="/ready">/ready</button>
-        <button class="linkbtn mono" type="button" data-copy="/version">/version</button>
+        <button class="linkbtn mono" type="button" data-copy="/api/build">/api/build</button>
+        <button class="linkbtn mono" type="button" data-copy="/api/radar">/api/radar</button>
+        <button class="linkbtn mono" type="button" data-copy="/whoami">/whoami</button>
         <button class="linkbtn mono" type="button" data-copy="/metrics">/metrics</button>
         <button class="linkbtn mono" type="button" data-copy="/events">/events</button>
         <button class="linkbtn mono" type="button" data-copy="/api/recent">/api/recent</button>
@@ -250,93 +243,6 @@
     </footer>
   </div>
 
-  <section class="container interactive" style="max-width:1100px;margin:20px auto;padding:6px">
-    <div class="card">
-      <h3>Interactive tools</h3>
-      <!-- layout row: left controls, middle outputs, right load tester -->
-      <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
-        <div style="flex:0 0 auto;display:flex;flex-direction:column;gap:8px">
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button id="btn-version">Get /version</button>
-            <button id="btn-ready">Check /ready</button>
-            {{ if .TestEndpoints }}
-            <button id="btn-toggle-ready">Toggle readiness</button>
-            {{ else }}
-            <button id="btn-toggle-ready" disabled title="DEEPSIGHT_ALLOW_TEST_ENDPOINTS is not set">Toggle readiness (disabled)</button>
-            {{ end }}
-            <a class="muted" href="/debug/pprof/" target="_blank" rel="noopener">pprof</a>
-          </div>
-        </div>
-
-        <div style="flex:1 1 420px;min-width:300px;display:grid;grid-template-columns:1fr 1fr;gap:12px">
-          <pre id="out-version"
-            style="white-space:pre-wrap;word-break:break-word;background:var(--panel);padding:8px;border-radius:6px;min-height:60px">/version output</pre>
-          <pre id="out-ready"
-            style="white-space:pre-wrap;word-break:break-word;background:var(--panel);padding:8px;border-radius:6px;min-height:60px">/ready output</pre>
-        </div>
-
-        <div style="flex:0 0 420px;min-width:320px">
-          <h4 style="margin:6px 0">Client-side load tester</h4>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:nowrap">
-            <label class="muted">RPS:</label>
-            <input id="load-rps" type="number" value="10" min="1"
-              style="width:80px;padding:6px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-            <label class="muted">Duration (s):</label>
-            <input id="load-dur" type="number" value="10" min="1"
-              style="width:80px;padding:6px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-            <label class="muted">Mode:</label>
-            <select id="load-mode"
-              style="padding:6px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-              <option value="fixed">fixed</option>
-              <option value="ramp" selected>ramp</option>
-            </select>
-            <label class="muted">Curve:</label>
-            <select id="curve-type"
-              style="padding:6px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-              <option value="linear">linear</option>
-              <option value="sigmoid" selected>sigmoid</option>
-              <option value="expo">exponential</option>
-            </select>
-            <div style="display:flex;flex-direction:column;margin-left:8px;gap:6px;min-width:260px">
-              <div style="font-size:12px;color:var(--muted)">Phases (%)</div>
-              <div style="display:flex;gap:8px;align-items:center">
-                <div style="display:flex;flex-direction:column;align-items:center;width:84px">
-                  <label class="muted" style="font-size:12px">Up</label>
-                  <input id="phase-up-range" type="range" min="0" max="100" value="70" style="width:80px">
-                  <input id="phase-up" type="number" value="70" min="0" max="100"
-                    style="width:56px;padding:4px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-                </div>
-                <div style="display:flex;flex-direction:column;align-items:center;width:84px">
-                  <label class="muted" style="font-size:12px">Hold</label>
-                  <input id="phase-hold-range" type="range" min="0" max="100" value="20" style="width:80px">
-                  <input id="phase-hold" type="number" value="20" min="0" max="100"
-                    style="width:56px;padding:4px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-                </div>
-                <div style="display:flex;flex-direction:column;align-items:center;width:84px">
-                  <label class="muted" style="font-size:12px">Down</label>
-                  <input id="phase-down-range" type="range" min="0" max="100" value="10" style="width:80px">
-                  <input id="phase-down" type="number" value="10" min="0" max="100"
-                    style="width:56px;padding:4px;border-radius:4px;background:var(--panel);color:var(--text);border:1px solid var(--line)">
-                </div>
-              </div>
-              <div id="phase-summary" style="font-size:12px;color:var(--muted)">Normalized: Up 0.70 • Hold 0.20 • Down
-                0.10</div>
-            </div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-            <svg id="load-curve" width="240" height="60" style="background:var(--panel);border-radius:6px"></svg>
-            <div style="display:flex;gap:8px;align-items:center">
-              <button id="btn-start-load">Start load</button>
-              <button id="btn-stop-load" disabled>Stop load</button>
-              <div id="load-status" class="muted" style="margin-left:6px">idle</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <div id="overlay-tooltip" class="tooltip" aria-hidden="true"></div>
 
   <script src="/static/app.js"></script>
   <script src="/static/radar.js"></script>

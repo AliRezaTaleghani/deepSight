@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/http/pprof"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -40,10 +39,6 @@ type Config struct {
 	Checks *checks.Checker
 	Log    *slog.Logger
 	RUM    telemetry.RUM
-	// TestEndpoints enables /toggle-ready and /ready?delay=&status=.
-	TestEndpoints bool
-	// PProf mounts /debug/pprof/.
-	PProf bool
 }
 
 // Server holds the process's runtime state.
@@ -53,11 +48,9 @@ type Server struct {
 	recent stats.Ring
 	chaos  *chaos.Controller
 
-	reqTotal  atomic.Uint64
-	lastReqMs atomic.Int64
-	notReady  atomic.Bool
-	draining  atomic.Bool
-	shutdown  chan struct{}
+	reqTotal atomic.Uint64
+	draining atomic.Bool
+	shutdown chan struct{}
 }
 
 // New builds a server; Run starts its background work.
@@ -94,8 +87,8 @@ func (s *Server) Drain() { s.draining.Store(true) }
 func (s *Server) CloseStreams() { close(s.shutdown) }
 
 // untraced paths: probes, metrics, streams and assets add only noise.
-var untraced = []string{"/health", "/ready", "/metrics", "/metrics-plain", "/events", "/static",
-	"/rum-config.js", "/api/recent", "/api/checks", "/api/build", "/api/vitals"}
+var untraced = []string{"/health", "/ready", "/metrics", "/events", "/static",
+	"/rum-config.js", "/api/recent", "/api/checks", "/api/build"}
 
 // Handler is the full HTTP stack: tracing, then security and accounting,
 // then the routes.
@@ -108,8 +101,6 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /{$}", s.dashboard)
 	mux.HandleFunc("/health", s.health)
 	mux.HandleFunc("/ready", s.ready)
-	mux.HandleFunc("/toggle-ready", s.toggleReady)
-	mux.HandleFunc("/version", s.version)
 	mux.HandleFunc("/whoami", s.whoami)
 	mux.HandleFunc("/events", s.events)
 	mux.Handle("/chaos", s.chaos)
@@ -120,34 +111,19 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/recent", s.recentRequests)
 	mux.HandleFunc("/api/checks", s.checksStatus)
 	mux.HandleFunc("/api/build", s.build)
-	mux.HandleFunc("/api/vitals", s.vitals)
 	mux.HandleFunc("/api/heatmap", s.heatmap)
 	mux.HandleFunc("GET /api/radar", s.radarLookup)
 	mux.HandleFunc("POST /api/radar/cold", s.radarCold)
 
-	// Deprecated: still served, marked with Deprecation and Link headers.
-	mux.Handle("/metrics-plain", deprecated("/metrics", http.HandlerFunc(s.metricsPlain)))
-	mux.Handle("/build", deprecated("/api/build", http.HandlerFunc(s.build)))
-
-	// Go's profiler exposes internals and can pin a CPU on request: only
-	// when asked for, never by default on a public host.
-	if s.PProf {
-		mux.HandleFunc("/debug/pprof/", pprof.Index)
-		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	}
 	static, _ := fs.Sub(assets, "static")
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
 	return mux
 }
 
 var knownRoutes = map[string]bool{
-	"/": true, "/health": true, "/ready": true, "/version": true, "/whoami": true, "/metrics": true,
-	"/metrics-plain": true, "/events": true, "/toggle-ready": true, "/api/recent": true, "/api/checks": true,
-	"/api/build": true, "/api/vitals": true, "/api/heatmap": true, "/api/radar": true, "/api/radar/cold": true,
-	"/build": true, "/chaos": true, "/demo": true, "/rum-config.js": true,
+	"/": true, "/health": true, "/ready": true, "/whoami": true, "/metrics": true, "/events": true,
+	"/api/recent": true, "/api/checks": true, "/api/build": true, "/api/heatmap": true,
+	"/api/radar": true, "/api/radar/cold": true, "/chaos": true, "/demo": true, "/rum-config.js": true,
 }
 
 // routeLabel keeps metric cardinality bounded: known endpoints keep their
@@ -158,8 +134,6 @@ func routeLabel(path string) string {
 		return path
 	case strings.HasPrefix(path, "/static/"):
 		return "/static/*"
-	case strings.HasPrefix(path, "/debug/pprof"):
-		return "/debug/pprof/*"
 	default:
 		return "other"
 	}

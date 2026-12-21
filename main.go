@@ -11,9 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -57,16 +55,16 @@ func run(log *slog.Logger) error {
 		targets = append(targets, checks.Target{Name: "valkey", Probe: store.Ping})
 	}
 	srv := web.New(web.Config{
-		Start:         time.Now(),
-		Store:         store,
-		Radar:         radar.New(store, radarTTL()),
-		Checks:        &checks.Checker{Targets: targets},
-		Log:           log,
-		RUM:           telemetry.RUMFromEnv(),
-		TestEndpoints: flag("DEEPSIGHT_ALLOW_TEST_ENDPOINTS"),
-		PProf:         os.Getenv("DEEPSIGHT_PPROF") == "1",
+		Start:  time.Now(),
+		Store:  store,
+		Radar:  radar.New(store, radarTTL()),
+		Checks: &checks.Checker{Targets: targets},
+		Log:    log,
+		RUM:    telemetry.RUMFromEnv(),
 	})
-	registerMetrics(srv)
+	telemetry.Register(prometheus.DefaultRegisterer)
+	b := buildinfo.Current()
+	telemetry.BuildInfo.WithLabelValues(b.Version, b.CommitShort, b.Environment).Set(1)
 
 	// Bind before the checks start, so the loopback check finds a listener
 	// and a port conflict fails fast.
@@ -110,32 +108,10 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-func registerMetrics(srv *web.Server) {
-	telemetry.Register(prometheus.DefaultRegisterer)
-	b := buildinfo.Current()
-	telemetry.BuildInfo.WithLabelValues(b.Version, b.CommitShort, b.Environment).Set(1)
-	prometheus.MustRegister(
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "uptime_seconds", Help: "Server uptime in seconds"},
-			func() float64 { return time.Since(srv.Start).Seconds() }),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "requests_per_min", Help: "Requests received in the last 60 seconds"},
-			func() float64 { return float64(srv.RequestsPerMinute()) }),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "goroutines", Help: "Number of goroutines"},
-			func() float64 { return float64(runtime.NumGoroutine()) }),
-	)
-}
-
 // radarTTL is DEEPSIGHT_RADAR_TTL (default 10m, at least 1m).
 func radarTTL() time.Duration {
 	if d, err := time.ParseDuration(os.Getenv("DEEPSIGHT_RADAR_TTL")); err == nil && d >= time.Minute {
 		return d
 	}
 	return 10 * time.Minute
-}
-
-func flag(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
-	case "1", "true", "yes":
-		return true
-	}
-	return false
 }
