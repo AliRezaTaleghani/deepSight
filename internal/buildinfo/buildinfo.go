@@ -1,7 +1,6 @@
-package main
-
-// Build and deployment metadata: what is running, from which commit, in which
-// HVO environment, and whether tracing/RUM are switched on.
+// Package buildinfo says what is running: version, commit, HVO environment,
+// and whether traces and browser telemetry are switched on.
+package buildinfo
 
 import (
 	"net/url"
@@ -12,15 +11,16 @@ import (
 	"strings"
 )
 
-// Overridable with -ldflags "-X main.version=... -X main.commit=...".
+// Overridable with -ldflags "-X github.com/alirezataleghani/deepsight/internal/buildinfo.Version=...".
 var (
-	version = "dev"
-	commit  = ""
+	Version = "dev"
+	Commit  = ""
 )
 
 var pseudoVersionCommit = regexp.MustCompile(`-([0-9a-f]{7,40})$`)
 
-type buildInfo struct {
+// Info is served at /api/build and shown on the dashboard.
+type Info struct {
 	Version       string `json:"version"`
 	Commit        string `json:"commit,omitempty"`
 	CommitShort   string `json:"commit_short,omitempty"`
@@ -32,19 +32,16 @@ type buildInfo struct {
 	Environment   string `json:"environment,omitempty"`
 	Tracing       bool   `json:"tracing"`
 	RUM           bool   `json:"rum"`
+	Store         string `json:"store,omitempty"`
 	StartTime     string `json:"start_time,omitempty"`
 	Uptime        string `json:"uptime,omitempty"`
 	TestEndpoints bool   `json:"test_endpoints"`
 	Chaos         bool   `json:"chaos"`
 }
 
-func currentBuildInfo() buildInfo {
-	b := buildInfo{
-		Version: version,
-		Commit:  commit,
-	}
-
-	// Module and VCS data are embedded by the Go toolchain when available.
+// Current reads the build and deploy metadata of this process.
+func Current() Info {
+	b := Info{Version: Version, Commit: Commit}
 	if bi, ok := debug.ReadBuildInfo(); ok && bi != nil {
 		b.Module = bi.Main.Path
 		b.ModuleVersion = bi.Main.Version
@@ -61,43 +58,41 @@ func currentBuildInfo() buildInfo {
 			}
 		}
 	}
-
-	// HVO builds from a module archive, so .git is absent and only a
-	// pseudo-version such as v0.0.0-20261128173050-192ed7b74297 remains.
+	// A build from a module archive has no .git; only a pseudo-version such
+	// as v0.0.0-20261128173050-192ed7b74297 remains.
 	if b.Commit == "" && b.ModuleVersion != "" {
 		if m := pseudoVersionCommit.FindStringSubmatch(b.ModuleVersion); m != nil {
 			b.Commit = m[1]
 		}
 	}
-	// Explicit overrides win over inferred values.
-	if v := firstEnv("DEEPSIGHT_COMMIT", "SOURCE_COMMIT", "GIT_COMMIT", "HVO_COMMIT"); v != "" {
+	if v := FirstEnv("DEEPSIGHT_COMMIT", "SOURCE_COMMIT", "GIT_COMMIT", "HVO_COMMIT"); v != "" {
 		b.Commit = v
 	}
-	if v := firstEnv("DEEPSIGHT_VERSION", "VERSION"); v != "" {
+	if v := FirstEnv("DEEPSIGHT_VERSION", "VERSION"); v != "" {
 		b.Version = v
 	} else if b.Version == "dev" && b.ModuleVersion != "" && b.ModuleVersion != "(devel)" {
 		b.Version = b.ModuleVersion
 	}
-
+	b.CommitShort = b.Commit
 	if len(b.Commit) >= 7 {
 		b.CommitShort = b.Commit[:7]
-	} else {
-		b.CommitShort = b.Commit
 	}
-
 	b.GoVersion = runtime.Version()
-	b.Environment = firstEnv("DEEPSIGHT_ENV", "HVO_ENVIRONMENT", "HVO_ENV", otelResourceAttribute("deployment.environment.name"), otelResourceAttribute("deployment.environment"))
+	b.Environment = FirstEnv("DEEPSIGHT_ENV", "HVO_ENVIRONMENT", "HVO_ENV")
+	if b.Environment == "" {
+		b.Environment = resourceAttribute("deployment.environment.name")
+	}
+	if b.Environment == "" {
+		b.Environment = resourceAttribute("deployment.environment")
+	}
 	b.Tracing = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
-	b.RUM = os.Getenv("HVO_RUM_TOKEN") != "" &&
-		os.Getenv("HVO_RUM_COLLECT_URL") != "" &&
+	b.RUM = os.Getenv("HVO_RUM_TOKEN") != "" && os.Getenv("HVO_RUM_COLLECT_URL") != "" &&
 		strings.HasPrefix(os.Getenv("HVO_RUM_SCRIPT_URL"), "https://")
-	b.TestEndpoints = testEndpointsEnabled()
-	b.Chaos = chaosEnabled()
-
 	return b
 }
 
-func firstEnv(keys ...string) string {
+// FirstEnv returns the first non-empty variable among keys.
+func FirstEnv(keys ...string) string {
 	for _, k := range keys {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return v
@@ -106,18 +101,23 @@ func firstEnv(keys ...string) string {
 	return ""
 }
 
-// otelResourceAttribute reads one key from OTEL_RESOURCE_ATTRIBUTES
-// ("k=v,k=v", values percent-encoded per the OpenTelemetry spec).
-func otelResourceAttribute(key string) string {
+// resourceAttribute reads one key from OTEL_RESOURCE_ATTRIBUTES ("k=v,k=v",
+// values percent-encoded per the OpenTelemetry spec).
+func resourceAttribute(key string) string {
 	for _, pair := range strings.Split(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		if !ok || k != key {
 			continue
 		}
-		if unescaped, err := url.QueryUnescape(v); err == nil {
-			return unescaped
+		if u, err := url.QueryUnescape(v); err == nil {
+			return u
 		}
 		return v
 	}
 	return ""
+}
+
+// Managed reports whether HVO deployed this process.
+func Managed() bool {
+	return os.Getenv("HVO_RUM_TOKEN") != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
 }

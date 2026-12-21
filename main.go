@@ -1,168 +1,141 @@
+// deepSight: a small uptime and runtime dashboard that shows what HVO sees.
+// main reads the configuration, wires the parts and shuts down cleanly; the
+// work lives in internal/.
 package main
-
-// Wiring only: routes, metric registration and graceful shutdown. Handlers
-// live in handlers.go, state in server.go, middleware in middleware.go.
 
 import (
 	"context"
-	"fmt"
-	"io/fs"
-	"log"
+	"errors"
+	"log/slog"
 	"net"
 	"net/http"
-	"net/http/pprof"
 	"os"
 	"os/signal"
 	"runtime"
-	"runtime/debug"
 	"strconv"
-	"sync/atomic"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/alirezataleghani/deepsight/internal/buildinfo"
+	"github.com/alirezataleghani/deepsight/internal/checks"
+	"github.com/alirezataleghani/deepsight/internal/kv"
+	"github.com/alirezataleghani/deepsight/internal/radar"
+	"github.com/alirezataleghani/deepsight/internal/telemetry"
+	"github.com/alirezataleghani/deepsight/internal/web"
 )
 
-// newMux wires every route. Deprecated routes keep working but announce their
-// successor (see deprecated in middleware.go).
-func newMux(srv *Server) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", srv.dashboardHandler)
-	mux.HandleFunc("/health", srv.healthHandler)
-	mux.HandleFunc("/ready", srv.readyHandler)
-	mux.HandleFunc("/toggle-ready", srv.toggleReadyHandler)
-	mux.HandleFunc("/version", srv.versionHandler)
-	mux.HandleFunc("/whoami", srv.whoamiHandler)
-	mux.HandleFunc("/events", srv.sseHandler) // SSE stream used by the dashboard
-	mux.HandleFunc("/chaos", srv.chaosHandler)
-	mux.HandleFunc("/demo", srv.demoHandler)
-
-	// metrics: Prometheus at /metrics is the standard endpoint
-	mux.Handle("/metrics", promhttp.Handler())
-
-	// JSON API
-	mux.HandleFunc("/api/recent", srv.recentHandler)
-	mux.HandleFunc("/api/checks", srv.checksHandler)
-	mux.HandleFunc("/api/build", srv.buildHandler)
-	mux.HandleFunc("/api/vitals", srv.vitalsHandler)
-	mux.HandleFunc("/api/heatmap", srv.heatmapHandler)
-
-	// Deprecated: still served, marked with Deprecation and Link headers.
-	mux.Handle("/metrics-plain", deprecated("/metrics", http.HandlerFunc(srv.metricsHandler)))
-	mux.Handle("/build", deprecated("/api/build", http.HandlerFunc(srv.buildHandler)))
-
-	// Go's profiler exposes internals and can pin a CPU on request: only
-	// when asked for (DEEPSIGHT_PPROF=1), never by default on a public host.
-	if os.Getenv("DEEPSIGHT_PPROF") == "1" {
-		mux.HandleFunc("/debug/pprof/", pprof.Index)
-		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	}
-
-	// static assets come from the embedded filesystem
-	var staticFS http.FileSystem
-	if sub, err := fs.Sub(embeddedFiles, "static"); err == nil {
-		staticFS = http.FS(sub)
-	} else {
-		// fallback to root FS (should not normally happen)
-		staticFS = http.FS(embeddedFiles)
-	}
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(staticFS)))
-	return mux
-}
-
-// registerMetrics registers every Prometheus collector. Call it once: some
-// collectors read from srv, so it runs after the server exists.
-func registerMetrics(srv *Server) {
-	prometheus.MustRegister(promRequests)
-	prometheus.MustRegister(promLastReqMs)
-	prometheus.MustRegister(promHTTPRequests)
-	prometheus.MustRegister(promHTTPDuration)
-	prometheus.MustRegister(promHTTPInFlight)
-	prometheus.MustRegister(promCheckUp)
-	prometheus.MustRegister(promCheckLatency)
-	// browser Web Vitals histograms and the build info gauge
-	registerExtraMetrics()
-	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "uptime_seconds",
-		Help: "Server uptime in seconds",
-	}, func() float64 { return time.Since(srv.startTime).Seconds() }))
-	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "requests_per_min",
-		Help: "Requests received in the last 60 seconds",
-	}, func() float64 { return float64(srv.requestsPerMinute()) }))
-	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "goroutines",
-		Help: "Number of goroutines",
-	}, func() float64 { return float64(runtime.NumGoroutine()) }))
-}
-
 func main() {
-	defer tracing(context.Background())()
-	// If built with modules that disable symbol table info, enable it for stack traces.
-	_ = debug.SetGCPercent(100)
+	log := telemetry.NewLogger(os.Stdout)
+	slog.SetDefault(log)
+	if err := run(log); err != nil {
+		log.Error("deepSight stopped", "error", err)
+		os.Exit(1)
+	}
+}
 
-	port := 8080
-	if p := os.Getenv("PORT"); p != "" {
-		if v, err := strconv.Atoi(p); err == nil {
-			port = v
-		}
+func run(log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	defer telemetry.Tracing(context.Background())()
+
+	port := "8080"
+	if p, err := strconv.Atoi(os.Getenv("PORT")); err == nil && p > 0 {
+		port = strconv.Itoa(p)
 	}
 
-	srv := NewServer()
+	store, err := kv.Open(os.Getenv("REDIS_URL"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+
+	targets := checks.FromEnv(port)
+	if store.Kind() == "valkey" {
+		targets = append(targets, checks.Target{Name: "valkey", Probe: store.Ping})
+	}
+	srv := web.New(web.Config{
+		Start:         time.Now(),
+		Store:         store,
+		Radar:         radar.New(store, radarTTL()),
+		Checks:        &checks.Checker{Targets: targets},
+		Log:           log,
+		RUM:           telemetry.RUMFromEnv(),
+		TestEndpoints: flag("DEEPSIGHT_ALLOW_TEST_ENDPOINTS"),
+		PProf:         os.Getenv("DEEPSIGHT_PPROF") == "1",
+	})
 	registerMetrics(srv)
 
-	addr := fmt.Sprintf(":%d", port)
-	// wrap with tracing, security/accounting middleware
-	handler := traced(instrumentMiddleware(newMux(srv), srv),
-		"/health", "/ready", "/metrics", "/metrics-plain", "/events",
-		"/static", "/api/recent", "/api/checks", "/api/build", "/api/vitals")
+	// Bind before the checks start, so the loopback check finds a listener
+	// and a port conflict fails fast.
+	ln, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		return err
+	}
+	bg, cancelBG := context.WithCancel(context.Background())
+	defer cancelBG()
+	srv.Run(bg)
 
 	server := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
+		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		// WriteTimeout stays 0: SSE responses are long-lived.
+		// WriteTimeout stays 0: the event stream is long-lived.
 		MaxHeaderBytes: 1 << 20,
 	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(ln) }()
+	log.Info("deepSight started", "addr", ln.Addr().String(), "store", store.Kind(), "version", buildinfo.Current().Version)
 
-	// graceful shutdown
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-
-	// Bind before starting the checks loop so its loopback self-check sees a
-	// listening socket, and so a port conflict fails fast.
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		log.Fatalf("listen on %s: %v", addr, err)
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
 	}
-	go srv.checksLoop(context.Background())
-
-	go func() {
-		log.Printf("starting deepSight on %s\n", addr)
-		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server failed: %v", err)
-		}
-	}()
-
-	<-stop
-	log.Printf("shutting down server...")
-	// Stop reporting ready first, give the load balancer a moment to notice,
-	// then close SSE streams and shut down.
-	atomic.StoreInt32(&srv.draining, 1)
-	atomic.StoreInt32(&readyFlag, 0)
+	// Stop reporting ready, give the load balancer a moment to notice, then
+	// end the streams and shut down.
+	log.Info("shutting down")
+	srv.Drain()
 	time.Sleep(2 * time.Second)
-	close(srv.shutdown)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	srv.CloseStreams()
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		log.Printf("graceful shutdown: %v", err)
+	if err := server.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
 	}
-	log.Printf("server stopped")
+	log.Info("stopped")
+	return nil
+}
+
+func registerMetrics(srv *web.Server) {
+	telemetry.Register(prometheus.DefaultRegisterer)
+	b := buildinfo.Current()
+	telemetry.BuildInfo.WithLabelValues(b.Version, b.CommitShort, b.Environment).Set(1)
+	prometheus.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "uptime_seconds", Help: "Server uptime in seconds"},
+			func() float64 { return time.Since(srv.Start).Seconds() }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "requests_per_min", Help: "Requests received in the last 60 seconds"},
+			func() float64 { return float64(srv.RequestsPerMinute()) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "goroutines", Help: "Number of goroutines"},
+			func() float64 { return float64(runtime.NumGoroutine()) }),
+	)
+}
+
+// radarTTL is DEEPSIGHT_RADAR_TTL (default 10m, at least 1m).
+func radarTTL() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("DEEPSIGHT_RADAR_TTL")); err == nil && d >= time.Minute {
+		return d
+	}
+	return 10 * time.Minute
+}
+
+func flag(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
 }

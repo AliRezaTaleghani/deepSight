@@ -16,7 +16,7 @@ ENV CGO_ENABLED=0
 ENV GOOS=linux
 ARG VERSION=dev
 ARG COMMIT=
-RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o main .
+RUN go build -trimpath -ldflags="-s -w -X github.com/alirezataleghani/deepsight/internal/buildinfo.Version=${VERSION} -X github.com/alirezataleghani/deepsight/internal/buildinfo.Commit=${COMMIT}" -o main .
 
 # Create a lightweight image for running
 FROM scratch
@@ -39,8 +39,8 @@ EXPOSE 8080
 # source repository and show metadata in the Packages UI. Update values if needed.
 LABEL org.opencontainers.image.title="deepSight"
 LABEL org.opencontainers.image.description="A tiny uptime & runtime dashboard"
-LABEL org.opencontainers.image.url="https://github.com/opscaleHub/deepsight"
-LABEL org.opencontainers.image.source="https://github.com/opscalehub/deepsight"
+LABEL org.opencontainers.image.url="https://github.com/AliRezaTaleghani/deepSight"
+LABEL org.opencontainers.image.source="https://github.com/AliRezaTaleghani/deepSight"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # Run the Go binary
