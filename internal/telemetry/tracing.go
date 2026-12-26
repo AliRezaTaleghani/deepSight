@@ -40,11 +40,12 @@ func Tracing(ctx context.Context) func() {
 	return func() { _ = tp.Shutdown(context.Background()) }
 }
 
-// Traced wraps h in one server span per request, except for the paths in
+// Traced wraps h in one server span per request, named by route (a scanner's
+// made-up paths share one name), except for the paths in
 // skip (probes, metrics, streams, assets), which would only add noise.
-func Traced(h http.Handler, skip ...string) http.Handler {
+func Traced(h http.Handler, route func(string) string, skip ...string) http.Handler {
 	return otelhttp.NewHandler(h, "http",
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.URL.Path }),
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + route(r.URL.Path) }),
 		otelhttp.WithFilter(func(r *http.Request) bool {
 			for _, p := range skip {
 				if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {

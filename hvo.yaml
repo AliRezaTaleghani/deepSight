@@ -8,5 +8,14 @@ expose: {host: deepsight.opscale.ir}   # our own domain (Bring your own domain);
 observe:
   rum: true        # HVO browser telemetry (page timings, errors, and the trace header on the page's own requests)
   sessions: true   # session replay, watched in the HVO portal (inputs masked)
+  errors: true     # errors kept as issues across releases, with their trace and replay
 needs:
   redis: {}        # Valkey cache for the release radar and shared page views (REDIS_URL)
+# Sent to every release; one that answers wrongly is taken back.
+checks:
+  - {name: dashboard, path: /, contains: deepSight, within: 2s}
+  - {name: ready, path: /ready, contains: ready, within: 1s}
+  - {name: traces are on, path: /api/build, contains: '"tracing":true'}
+  - {name: valkey is used, path: /api/build, contains: '"store":"valkey"'}
+  - {name: release radar, path: /api/radar, contains: '"projects"', within: 8s}
+  - {name: chaos target healthy without faults, path: /demo, contains: '"ok":true', within: 1s}

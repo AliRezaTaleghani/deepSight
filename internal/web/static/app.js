@@ -99,7 +99,7 @@ function renderRecent(rows) {
 
     var d = document.createElement('td'); d.textContent = r.duration_ms; tr.appendChild(d);
 
-    var c = document.createElement('td'); c.className = 'mono small'; c.textContent = r.client_ip || ''; tr.appendChild(c);
+    var c = document.createElement('td'); c.className = 'mono small'; c.textContent = r.client || ''; tr.appendChild(c);
 
     tr.appendChild(window.deepsightTraceCell(r.trace_id));
 

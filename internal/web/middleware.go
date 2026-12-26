@@ -1,9 +1,12 @@
 package web
 
 import (
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +40,7 @@ func (r *statusRecorder) Flush() {
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-// probePath reports whether a path keeps working while draining.
+// probePath reports whether a path is a probe, not a visit.
 func probePath(path string) bool {
 	switch path {
 	case "/health", "/ready", "/metrics":
@@ -76,16 +79,16 @@ func (s *Server) securityHeaders(w http.ResponseWriter) {
 			"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 }
 
-// instrument applies security headers, drain, per-browser chaos, and request
+// instrument applies security headers, per-browser chaos, and request
 // accounting: the access log line (with its trace ID), the in-memory window
 // and ring, and Prometheus.
 func (s *Server) instrument(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.securityHeaders(w)
-		if s.draining.Load() && !probePath(r.URL.Path) {
+		if s.draining.Load() {
+			// Still served, so nobody sees the handover; the next request
+			// opens a new connection, to the new version.
 			w.Header().Set("Connection", "close")
-			http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
-			return
 		}
 
 		start := time.Now()
@@ -94,7 +97,7 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 		applied := chaos.Apply(rec, r, chaos.FromRequest(r), s.chaos.Paused())
 		if applied != "error" {
 			telemetry.HTTPInFlight.Inc()
-			next.ServeHTTP(rec, r)
+			s.serve(rec, r, next)
 			telemetry.HTTPInFlight.Dec()
 		}
 
@@ -105,11 +108,11 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 		telemetry.HTTPRequests.WithLabelValues(r.Method, route, strconv.Itoa(rec.status)).Inc()
 		telemetry.HTTPDuration.WithLabelValues(r.Method, route).Observe(dur.Seconds())
 
-		ip := clientIP(r)
+		ip := network(clientIP(r))
 		traceID := telemetry.TraceID(r.Context())
 		s.recent.Add(stats.Request{
 			Time: start, Method: r.Method, Path: truncate(r.URL.Path, 200), Route: route,
-			Status: rec.status, DurationMs: ms, ClientIP: ip, UserAgent: truncate(r.UserAgent(), 160),
+			Status: rec.status, DurationMs: ms, Client: ip,
 			Chaos: applied, TraceID: traceID,
 		})
 		if route == "/static/*" || probePath(r.URL.Path) {
@@ -120,8 +123,45 @@ func (s *Server) instrument(next http.Handler) http.Handler {
 			level = slog.LevelError
 		}
 		s.Log.Log(r.Context(), level, "request", "method", r.Method, "path", truncate(r.URL.Path, 200),
-			"status", rec.status, "duration_ms", ms, "client_ip", ip, "chaos", applied)
+			"status", rec.status, "duration_ms", ms, "client", ip, "chaos", applied)
 	})
+}
+
+// serve runs next and turns a panic into one error line with its stack and
+// trace, and a 500 when nothing was sent yet. net/http would print the stack
+// as plain lines that no trace leads to.
+func (s *Server) serve(w *statusRecorder, r *http.Request, next http.Handler) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		if v == http.ErrAbortHandler {
+			panic(v)
+		}
+		s.Log.ErrorContext(r.Context(), "panic", "error", fmt.Sprint(v), "stack", string(debug.Stack()))
+		if w.wroteHeader {
+			panic(http.ErrAbortHandler) // half an answer: break the connection
+		}
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}()
+	next.ServeHTTP(w, r)
+}
+
+// network is an address without the part that points at one visitor: the
+// dashboard is public, and its log needs no more either.
+func network(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap()
+	bits := 24
+	if a.Is6() {
+		bits = 48
+	}
+	p, _ := a.Prefix(bits)
+	return p.String()
 }
 
 // clientIP respects X-Forwarded-For / X-Real-IP behind the ingress.
