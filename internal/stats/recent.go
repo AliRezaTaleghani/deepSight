@@ -17,8 +17,7 @@ type Request struct {
 	Route      string    `json:"route"`
 	Status     int       `json:"status"`
 	DurationMs int64     `json:"duration_ms"`
-	ClientIP   string    `json:"client_ip,omitempty"`
-	UserAgent  string    `json:"user_agent,omitempty"`
+	Client     string    `json:"client,omitempty"` // the network, never the address
 	Chaos      string    `json:"chaos,omitempty"`
 	TraceID    string    `json:"trace_id,omitempty"`
 }

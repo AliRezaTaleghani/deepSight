@@ -6,7 +6,7 @@ A small Go web app that shows what a platform sees: uptime, traffic, latency, re
 
 - **Dashboard** `/`: uptime, requests, page views, host, memory, release card, p50/p95/p99 and error rate, a 60-second sparkline, a latency heatmap, the release radar, recent requests (with trace IDs), dependency checks, and chaos and traffic controls.
 - **Release radar** `/api/radar`: the latest release of Go, Kubernetes, Valkey, the OpenTelemetry Collector and Argo CD. GitHub allows 60 anonymous calls an hour, so answers are cached (10 minutes by default) and a last-known copy covers upstream outages. Each row says whether it was a cache **hit**, a **miss** (fetched, now cached), **stale** or an **error**. `POST /api/radar/cold` clears the cache, at most once a minute, to show the miss path.
-- **Health** `/health`, **readiness** `/ready` (503 while draining), **release info** `/api/build`, **request echo** `/whoami` (allow-listed headers only).
+- **Health** `/health`, **readiness** `/ready` (503 while draining; visitors still get answers until the process ends), **release info** `/api/build`, **request echo** `/whoami` (allow-listed headers only).
 - **Metrics** `/metrics` (Prometheus): per-route requests and latency, in-flight requests, dependency status, radar lookups by result, upstream time, plus the Go runtime and process metrics.
 - **Recent traffic** `/api/recent?limit=50`, **heatmap** `/api/heatmap`, **live stream** `/events`.
 - **Chaos and traffic** `/chaos` with the `/demo?fail=1` target: opt-in, cookie-scoped latency and errors, and a button that sends steady traffic (up to 50 req/s for up to 5 minutes) from your browser to `/demo`. Only `/demo` is affected, errors need `fail=1`, and faults stay paused for the first 10 minutes of an HVO-managed process so a demo cannot fail release verification.
@@ -17,9 +17,12 @@ A small Go web app that shows what a platform sees: uptime, traffic, latency, re
 
 | Signal | How |
 | --- | --- |
-| Traces | OpenTelemetry, on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Server spans per request, a span per radar project, Valkey commands, outbound HTTP calls. |
+| Traces | OpenTelemetry, on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Server spans per request (named by route), a span per radar project, Valkey commands, outbound HTTP calls. |
 | Browser → server | HVO's browser script adds a `traceparent` to the page's own requests; the server continues that trace. |
 | Logs | JSON lines on stdout. A line written during a request carries `trace_id` and `span_id`, which HVO uses to link logs and traces. |
+| Errors | `observe.errors`: browser exceptions, error log lines (a panic is one line with its stack and trace) and failed requests are kept as issues across releases. |
+| Own checks | `checks:` in `hvo.yaml`: six requests HVO sends to every release; one that answers wrongly is taken back. |
+| Visitors | The page and the log show a visitor's network (`203.0.113.0/24`), never the address. |
 | Page | No inline script: a strict Content-Security-Policy allows only this origin and HVO's telemetry origin. |
 
 Find a trace: the radar panel and the recent-requests table show trace IDs; click one to copy it, then search it under Traces in HVO.

@@ -157,7 +157,10 @@ func TestSecurityHeadersDrainAndProbes(t *testing.T) {
 		t.Error("request not counted")
 	}
 	s.Drain()
-	if do(h, http.MethodGet, "/", nil).Code != 503 || do(h, http.MethodGet, "/health", nil).Code != 200 || do(h, http.MethodGet, "/ready", nil).Code != 503 {
+	if rr := do(h, http.MethodGet, "/", nil); rr.Code != 200 || rr.Header().Get("Connection") != "close" {
+		t.Fatalf("a visitor during the handover got %d", rr.Code)
+	}
+	if do(h, http.MethodGet, "/health", nil).Code != 200 || do(h, http.MethodGet, "/ready", nil).Code != 503 {
 		t.Fatal("drain behaviour")
 	}
 }
@@ -196,5 +199,39 @@ func TestRoutes(t *testing.T) {
 	}
 	if do(h, http.MethodGet, "/ready?status=503", nil).Code != 200 {
 		t.Error("/ready must ignore test parameters")
+	}
+}
+
+func TestVisitorAddressStaysPrivate(t *testing.T) {
+	s, logs := testServer(t)
+	h := s.Handler()
+	for _, ip := range []string{"203.0.113.77", "2001:db8:1:2::99", "::ffff:198.51.100.5", "nonsense-77"} {
+		do(h, http.MethodGet, "/demo", map[string]string{"X-Forwarded-For": ip})
+	}
+	out := do(h, http.MethodGet, "/api/recent", nil).Body.String() + do(h, http.MethodGet, "/", nil).Body.String() + logs.String()
+	for _, bad := range []string{"203.0.113.77", "2001:db8:1:2", "198.51.100.5", "nonsense-77"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%s is shown or logged", bad)
+		}
+	}
+	for _, want := range []string{"203.0.113.0/24", "2001:db8:1::/48", "198.51.100.0/24"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+func TestPanicIsOneTracedErrorLine(t *testing.T) {
+	s, logs := testServer(t)
+	h := s.instrument(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	if rr := do(h, http.MethodGet, "/demo", nil); rr.Code != 500 {
+		t.Fatalf("status %d", rr.Code)
+	}
+	var found bool
+	for _, line := range strings.Split(logs.String(), "\n") {
+		found = found || strings.Contains(line, `"msg":"panic"`) && strings.Contains(line, `"error":"boom"`) && strings.Contains(line, "web_test.go")
+	}
+	if !found {
+		t.Fatalf("log = %s", logs.String())
 	}
 }

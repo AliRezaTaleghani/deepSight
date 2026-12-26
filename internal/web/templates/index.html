@@ -156,7 +156,7 @@
               <td class="mono">{{ .Route }}</td>
               <td><span class="status {{ if ge .Status 500 }}status-bad{{ else if ge .Status 400 }}status-warn{{ else }}status-ok{{ end }}">{{ .Status }}</span></td>
               <td>{{ .DurationMs }}</td>
-              <td class="mono small">{{ .ClientIP }}</td>
+              <td class="mono small">{{ .Client }}</td>
               <td class="mono small">{{ if .TraceID }}<button class="linkbtn mono trace-id" type="button" data-trace="{{ .TraceID }}" title="{{ .TraceID }} (click to copy)">{{ slice .TraceID 0 8 }}</button>{{ end }}</td>
             </tr>
             {{ else }}

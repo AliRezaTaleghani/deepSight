@@ -80,7 +80,7 @@ func (s *Server) Run(ctx context.Context) {
 	go s.Checks.Run(ctx)
 }
 
-// Drain stops reporting ready and refuses new non-probe traffic.
+// Drain stops reporting ready; requests still arriving are answered.
 func (s *Server) Drain() { s.draining.Store(true) }
 
 // CloseStreams ends the live event streams.
@@ -93,7 +93,7 @@ var untraced = []string{"/health", "/ready", "/metrics", "/events", "/static",
 // Handler is the full HTTP stack: tracing, then security and accounting,
 // then the routes.
 func (s *Server) Handler() http.Handler {
-	return telemetry.Traced(s.instrument(s.routes()), untraced...)
+	return telemetry.Traced(s.instrument(s.routes()), routeLabel, untraced...)
 }
 
 func (s *Server) routes() *http.ServeMux {

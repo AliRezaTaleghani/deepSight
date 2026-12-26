@@ -81,6 +81,7 @@ func run(log *slog.Logger) error {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		// WriteTimeout stays 0: the event stream is long-lived.
 		MaxHeaderBytes: 1 << 20,
 	}
@@ -93,11 +94,11 @@ func run(log *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
-	// Stop reporting ready, give the load balancer a moment to notice, then
-	// end the streams and shut down.
+	// Stop reporting ready and go on answering while the load balancer moves
+	// visitors away, then end the streams and shut down.
 	log.Info("shutting down")
 	srv.Drain()
-	time.Sleep(2 * time.Second)
+	time.Sleep(5 * time.Second)
 	srv.CloseStreams()
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
