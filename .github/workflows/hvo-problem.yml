@@ -1,0 +1,27 @@
+# HVO starts this when deepSight has a new problem (HVO portal, Activity:
+# "Start your own agent"). It only shows what arrived; add an agent at the end.
+name: HVO problem
+
+on:
+  repository_dispatch:
+    types: [hvo-problem, hvo-test]
+
+permissions:
+  contents: read
+
+concurrency: hvo-problem
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      KIND: ${{ github.event.client_payload.kind }}
+      APP: ${{ github.event.client_payload.project }}/${{ github.event.client_payload.app }}
+      RELEASE: ${{ github.event.client_payload.release }}
+      ISSUE: ${{ github.event.client_payload.issue }}
+      LINK: ${{ github.event.client_payload.link }}
+    steps:
+      - run: |
+          echo "HVO reports: kind=$KIND app=$APP release=$RELEASE issue=$ISSUE"
+          echo "$LINK"
