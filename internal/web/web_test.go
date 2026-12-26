@@ -208,13 +208,14 @@ func TestVisitorAddressStaysPrivate(t *testing.T) {
 	for _, ip := range []string{"203.0.113.77", "2001:db8:1:2::99", "::ffff:198.51.100.5", "nonsense-77"} {
 		do(h, http.MethodGet, "/demo", map[string]string{"X-Forwarded-For": ip})
 	}
+	do(h, http.MethodGet, "/demo", map[string]string{"X-Forwarded-For": "10.244.1.71", "Cf-Connecting-Ip": "192.0.2.44"})
 	out := do(h, http.MethodGet, "/api/recent", nil).Body.String() + do(h, http.MethodGet, "/", nil).Body.String() + logs.String()
-	for _, bad := range []string{"203.0.113.77", "2001:db8:1:2", "198.51.100.5", "nonsense-77"} {
+	for _, bad := range []string{"203.0.113.77", "2001:db8:1:2", "198.51.100.5", "nonsense-77", "192.0.2.44", "10.244.1"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%s is shown or logged", bad)
 		}
 	}
-	for _, want := range []string{"203.0.113.0/24", "2001:db8:1::/48", "198.51.100.0/24"} {
+	for _, want := range []string{"203.0.113.0/24", "2001:db8:1::/48", "198.51.100.0/24", "192.0.2.0/24"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s", want)
 		}

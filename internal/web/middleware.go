@@ -164,8 +164,13 @@ func network(ip string) string {
 	return p.String()
 }
 
-// clientIP respects X-Forwarded-For / X-Real-IP behind the ingress.
+// clientIP is the visitor's address: HVO's edge sets Cf-Connecting-Ip (and
+// overwrites what a caller sends); X-Forwarded-For holds only its own proxy.
+// Elsewhere X-Forwarded-For / X-Real-IP behind the ingress.
 func clientIP(r *http.Request) string {
+	if ip, err := netip.ParseAddr(r.Header.Get("Cf-Connecting-Ip")); err == nil {
+		return ip.String()
+	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		first, _, _ := strings.Cut(xff, ",")
 		return strings.TrimSpace(first)
